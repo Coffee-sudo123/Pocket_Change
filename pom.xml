@@ -7,8 +7,8 @@
 
     <modelVersion>4.0.0</modelVersion>
 
-    <groupId>com.game</groupId>
-    <artifactId>my-game</artifactId>
+    <groupId>game.pocketchange</groupId>
+    <artifactId>pocket-change</artifactId>
     <version>1.0-SNAPSHOT</version> 
 
     <properties>

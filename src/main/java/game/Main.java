@@ -1,7 +1,7 @@
 package game;
 
 /**
- * Maven launch entry point for Tuna Town.
+ * Maven launch entry point for Pocket Change.
  */
 public final class Main {
 
@@ -9,6 +9,6 @@ public final class Main {
     }
 
     public static void main(String[] args) {
-        TunaTownApp.main(args);
+        PocketChangeApp.main(args);
     }
 }
