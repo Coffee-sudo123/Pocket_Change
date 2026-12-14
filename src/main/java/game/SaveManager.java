@@ -68,11 +68,30 @@ public final class SaveManager {
         props.remove(prefix + "lastScore");
         props.remove(prefix + "runs");
         props.remove(prefix + "updatedAt");
+        props.remove(prefix + "pong.player");
+        props.remove(prefix + "pong.opponent");
         save();
     }
 
     public int getActiveHighScore() {
         return getSlot(activeSlot).highScore();
+    }
+
+    public int getPongPlayerScore() {
+        return parseInt(props.getProperty("slot" + activeSlot + ".pong.player"), 0);
+    }
+
+    public int getPongOpponentScore() {
+        return parseInt(props.getProperty("slot" + activeSlot + ".pong.opponent"), 0);
+    }
+
+    public void savePongScore(int playerScore, int opponentScore) {
+        String prefix = "slot" + activeSlot + ".";
+        props.setProperty(prefix + "used", "true");
+        props.setProperty(prefix + "pong.player", String.valueOf(playerScore));
+        props.setProperty(prefix + "pong.opponent", String.valueOf(opponentScore));
+        props.setProperty(prefix + "updatedAt", LocalDateTime.now().format(DATE_FORMAT));
+        save();
     }
 
     public void applySavedSettings(AppSettings settings) {

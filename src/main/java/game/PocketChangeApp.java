@@ -5,9 +5,10 @@ import com.almasb.fxgl.app.GameSettings;
 import com.almasb.fxgl.dsl.FXGL;
 import com.almasb.fxgl.input.UserAction;
 import javafx.animation.FadeTransition;
-import javafx.animation.TranslateTransition;
+import javafx.application.Platform;
 import javafx.geometry.Insets;
 import javafx.geometry.Pos;
+import javafx.scene.Cursor;
 import javafx.scene.Node;
 import javafx.scene.control.Button;
 import javafx.scene.control.Label;
@@ -27,6 +28,8 @@ import javafx.scene.layout.Pane;
 import javafx.scene.layout.StackPane;
 import javafx.scene.layout.VBox;
 import javafx.scene.paint.Color;
+import javafx.scene.shape.Circle;
+import javafx.scene.shape.Line;
 import javafx.scene.shape.Rectangle;
 import javafx.scene.text.Font;
 import javafx.scene.text.FontWeight;
@@ -51,10 +54,17 @@ public final class PocketChangeApp extends GameApplication {
         PLAYING
     }
 
+    private enum GameId {
+        SPACE_SHOOTER,
+        PONG
+    }
+
     private static final Color INK = Color.web("#F4F0FF");
     private static final Color MUTED = Color.web("#9D95B8");
     private static final Color PANEL = Color.rgb(17, 13, 29, 0.88);
+    private static final Color PANEL_HOVER = Color.rgb(34, 26, 56, 0.94);
     private static final Color PANEL_SOLID = Color.web("#161124");
+    private static final Color BORDER_DIM = Color.web("#362B54");
     private static final Color ACCENT = Color.web("#7B61FF");
     private static final Color MINT = Color.web("#5CE6C4");
     private static final Color CORAL = Color.web("#FF6E9C");
@@ -69,6 +79,8 @@ public final class PocketChangeApp extends GameApplication {
     private Pane root;
 
     private ScreenState screenState = ScreenState.MAIN_MENU;
+    private GameId selectedGame = GameId.SPACE_SHOOTER;
+    private GameId activeGameId = GameId.SPACE_SHOOTER;
     private boolean paused;
     private boolean optionsInPause;
     private Pane pauseOverlay;
@@ -76,7 +88,12 @@ public final class PocketChangeApp extends GameApplication {
     private double frameAccumulator;
 
     private SpaceShooterGame spaceShooter;
-    private Button pauseCornerButton;
+    private PongGame pongGame;
+
+    private final List<Button> mainMenuButtons = new ArrayList<>();
+    private final List<Color> mainMenuAccents = new ArrayList<>();
+    private final List<Runnable> mainMenuActions = new ArrayList<>();
+    private int mainMenuIndex;
 
     private Image menuBgImage;
     private Image playerPreviewImage;
@@ -87,6 +104,7 @@ public final class PocketChangeApp extends GameApplication {
     private final List<MenuStar> menuStars = new ArrayList<>();
     private ImageView previewShip;
     private ImageView previewMeteor;
+    private Circle previewBall;
     private double previewTime;
 
     @Override
@@ -126,26 +144,54 @@ public final class PocketChangeApp extends GameApplication {
         root.setPrefSize(viewWidth, viewHeight);
         FXGL.getGameScene().addUINode(root);
 
+        FXGL.getPrimaryStage().setOnCloseRequest(e -> exitApplication());
+
         FXGL.getGameScene().getRoot().widthProperty().addListener((obs, oldVal, newVal) ->
                 onViewportResized(newVal.doubleValue(), FXGL.getGameScene().getRoot().getHeight()));
         FXGL.getGameScene().getRoot().heightProperty().addListener((obs, oldVal, newVal) ->
                 onViewportResized(FXGL.getGameScene().getRoot().getWidth(), newVal.doubleValue()));
 
         FXGL.getGameScene().getRoot().addEventFilter(KeyEvent.KEY_PRESSED, event -> {
-            if (screenState == ScreenState.PLAYING && spaceShooter != null && !paused) {
-                KeyCode code = event.getCode();
-                if (isSpaceShooterKey(code)) {
+            KeyCode code = event.getCode();
+            if (screenState == ScreenState.PLAYING && !paused) {
+                if (activeGameId == GameId.SPACE_SHOOTER && spaceShooter != null && isSpaceShooterKey(code)) {
                     spaceShooter.onKeyPressed(code);
+                    event.consume();
+                } else if (activeGameId == GameId.PONG && pongGame != null && isPongKey(code)) {
+                    pongGame.onKeyPressed(code);
+                    event.consume();
+                }
+            } else if (screenState == ScreenState.GAME_SELECTOR) {
+                if (code == KeyCode.UP || code == KeyCode.W || code == KeyCode.DOWN || code == KeyCode.S) {
+                    selectedGame = selectedGame == GameId.SPACE_SHOOTER ? GameId.PONG : GameId.SPACE_SHOOTER;
+                    showGameSelector();
+                    event.consume();
+                } else if (code == KeyCode.ENTER || code == KeyCode.SPACE) {
+                    launchSelectedGame();
+                    event.consume();
+                }
+            } else if (screenState == ScreenState.MAIN_MENU && !mainMenuButtons.isEmpty()) {
+                if (code == KeyCode.UP || code == KeyCode.W) {
+                    setMainMenuSelection((mainMenuIndex - 1 + mainMenuButtons.size()) % mainMenuButtons.size());
+                    event.consume();
+                } else if (code == KeyCode.DOWN || code == KeyCode.S) {
+                    setMainMenuSelection((mainMenuIndex + 1) % mainMenuButtons.size());
+                    event.consume();
+                } else if (code == KeyCode.ENTER || code == KeyCode.SPACE) {
+                    mainMenuActions.get(mainMenuIndex).run();
                     event.consume();
                 }
             }
         });
 
         FXGL.getGameScene().getRoot().addEventFilter(KeyEvent.KEY_RELEASED, event -> {
-            if (screenState == ScreenState.PLAYING && spaceShooter != null && !paused) {
+            if (screenState == ScreenState.PLAYING && !paused) {
                 KeyCode code = event.getCode();
-                if (isSpaceShooterKey(code)) {
+                if (activeGameId == GameId.SPACE_SHOOTER && spaceShooter != null && isSpaceShooterKey(code)) {
                     spaceShooter.onKeyReleased(code);
+                    event.consume();
+                } else if (activeGameId == GameId.PONG && pongGame != null && isPongKey(code)) {
+                    pongGame.onKeyReleased(code);
                     event.consume();
                 }
             }
@@ -170,10 +216,10 @@ public final class PocketChangeApp extends GameApplication {
             @Override
             protected void onActionBegin() {
                 if (screenState == ScreenState.PLAYING) {
-                    if (!paused) {
+                    if (!paused && spaceShooter != null && !spaceShooter.isGameOver()) {
                         openPauseMenu();
                     }
-                    if (!optionsInPause) {
+                    if (paused && !optionsInPause) {
                         openOptionsOverlay();
                     }
                 } else if (screenState != ScreenState.OPTIONS) {
@@ -200,8 +246,14 @@ public final class PocketChangeApp extends GameApplication {
         }
 
         if (screenState == ScreenState.PLAYING) {
-            if (spaceShooter != null && !paused) {
-                spaceShooter.update(dt);
+            if (!paused) {
+                if (activeGameId == GameId.SPACE_SHOOTER && spaceShooter != null) {
+                    spaceShooter.update(dt);
+                    root.setCursor(spaceShooter.isGameOver() ? Cursor.DEFAULT : Cursor.NONE);
+                } else if (activeGameId == GameId.PONG && pongGame != null) {
+                    pongGame.update(dt);
+                    root.setCursor(Cursor.NONE);
+                }
             }
         } else {
             animateMenuBackdrop(dt);
@@ -214,6 +266,10 @@ public final class PocketChangeApp extends GameApplication {
             return;
         }
         if (screenState == ScreenState.PLAYING) {
+            if (spaceShooter != null && spaceShooter.isGameOver()) {
+                showGameSelector();
+                return;
+            }
             if (paused) {
                 closePauseMenu();
             } else {
@@ -238,10 +294,12 @@ public final class PocketChangeApp extends GameApplication {
         }
         root.setPrefSize(viewWidth, viewHeight);
 
-        if (screenState == ScreenState.PLAYING && spaceShooter != null) {
-            spaceShooter.resize(viewWidth, viewHeight);
-            if (pauseCornerButton != null) {
-                pauseCornerButton.setTranslateX(viewWidth - 134);
+        if (screenState == ScreenState.PLAYING && (spaceShooter != null || pongGame != null)) {
+            if (spaceShooter != null) {
+                spaceShooter.resize(viewWidth, viewHeight);
+            }
+            if (pongGame != null) {
+                pongGame.resize(viewWidth, viewHeight);
             }
             if (paused) {
                 boolean hadOptions = optionsInPause;
@@ -268,8 +326,14 @@ public final class PocketChangeApp extends GameApplication {
     private void showMainMenu() {
         cleanupGame();
         screenState = ScreenState.MAIN_MENU;
+        root.setCursor(Cursor.DEFAULT);
         root.getChildren().clear();
         installMenuBackdrop();
+
+        mainMenuButtons.clear();
+        mainMenuAccents.clear();
+        mainMenuActions.clear();
+        mainMenuIndex = 0;
 
         SaveManager.SaveSlot active = saveManager.getSlot(saveManager.getActiveSlot());
 
@@ -293,14 +357,14 @@ public final class PocketChangeApp extends GameApplication {
 
         VBox menuList = new VBox(10);
         menuList.setPadding(new Insets(12, 0, 0, 0));
-        menuList.getChildren().addAll(
-                arcadeMenuButton("PLAY", MINT, this::showGameSelector),
-                arcadeMenuButton("SAVES", ACCENT, this::showSavesScreen),
-                arcadeMenuButton("OPTIONS", GOLD, this::showOptionsScreen),
-                arcadeMenuButton("QUIT", CORAL, () -> FXGL.getGameController().exit())
-        );
 
-        Label footer = pixelLabel("F1 OPTIONS   •   ESC BACK / PAUSE", MUTED, 12, false);
+        addMainMenuItem(menuList, "PLAY", MINT, this::showGameSelector);
+        addMainMenuItem(menuList, "SAVES", ACCENT, this::showSavesScreen);
+        addMainMenuItem(menuList, "OPTIONS", GOLD, this::showOptionsScreen);
+        addMainMenuItem(menuList, "QUIT", CORAL, this::exitApplication);
+        setMainMenuSelection(0);
+
+        Label footer = pixelLabel("W/S OR ARROWS TO SELECT   •   ENTER TO CONFIRM   •   F1 OPTIONS", MUTED, 12, false);
         VBox.setMargin(footer, new Insets(16, 0, 0, 0));
 
         container.getChildren().addAll(tag, titleStack, subtitle, menuList, footer);
@@ -308,11 +372,34 @@ public final class PocketChangeApp extends GameApplication {
         fadeInNode(container);
     }
 
+    private void addMainMenuItem(VBox menuList, String label, Color accent, Runnable action) {
+        int index = mainMenuButtons.size();
+        Button btn = arcadeMenuButton(label, accent, 290, 48, action);
+        btn.setOnMouseEntered(e -> setMainMenuSelection(index));
+        mainMenuButtons.add(btn);
+        mainMenuAccents.add(accent);
+        mainMenuActions.add(action);
+        menuList.getChildren().add(btn);
+    }
+
+    private void setMainMenuSelection(int selected) {
+        mainMenuIndex = selected;
+        for (int i = 0; i < mainMenuButtons.size(); i++) {
+            Button btn = mainMenuButtons.get(i);
+            Color accent = mainMenuAccents.get(i);
+            boolean active = i == selected;
+            btn.setBorder(pixelBorder(active ? accent : BORDER_DIM, 2));
+            btn.setTextFill(active ? accent : INK);
+            btn.setBackground(new Background(new BackgroundFill(active ? PANEL_HOVER : PANEL, CornerRadii.EMPTY, Insets.EMPTY)));
+        }
+    }
+
     // ==================== GAME SELECTOR ====================
 
     private void showGameSelector() {
         cleanupGame();
         screenState = ScreenState.GAME_SELECTOR;
+        root.setCursor(Cursor.DEFAULT);
         root.getChildren().clear();
         installMenuBackdrop();
 
@@ -327,6 +414,7 @@ public final class PocketChangeApp extends GameApplication {
         topBar.setTranslateY(topY);
 
         Button backBtn = pixelButton("← MENU", PANEL_SOLID, INK, ACCENT, 120, 36);
+        backBtn.setFocusTraversable(false);
         backBtn.setOnAction(e -> showMainMenu());
         Label heading = pixelLabel("SELECT GAME", INK, 28, true);
         topBar.getChildren().addAll(backBtn, heading);
@@ -336,7 +424,6 @@ public final class PocketChangeApp extends GameApplication {
         body.setTranslateY(topY + 64);
         body.setPrefSize(contentW, 430);
 
-        // Left: Game List
         VBox gameList = new VBox(10);
         gameList.setPrefWidth(310);
         gameList.setPadding(new Insets(18));
@@ -344,64 +431,141 @@ public final class PocketChangeApp extends GameApplication {
         gameList.setBorder(pixelBorder(ACCENT, 2));
 
         Label listLabel = pixelLabel("INSTALLED CARTRIDGES", MUTED, 12, true);
-        Button spaceBtn = pixelButton("▶  SPACE SHOOTER", Color.web("#261D42"), MINT, MINT, 270, 48);
-        spaceBtn.setAlignment(Pos.CENTER_LEFT);
-        spaceBtn.setOnAction(e -> launchSpaceShooter());
+        boolean spaceSelected = selectedGame == GameId.SPACE_SHOOTER;
+        boolean pongSelected = selectedGame == GameId.PONG;
 
-        Label moreHint = pixelLabel("MORE GAMES COMING SOON...", Color.rgb(157, 149, 184, 0.55), 11, false);
+        Button spaceBtn = arcadeMenuButton("SPACE SHOOTER", MINT, 270, 48, () -> {
+            if (selectedGame == GameId.SPACE_SHOOTER) {
+                launchSpaceShooter();
+            } else {
+                selectedGame = GameId.SPACE_SHOOTER;
+                showGameSelector();
+            }
+        });
+        if (spaceSelected) {
+            spaceBtn.setBorder(pixelBorder(MINT, 2));
+            spaceBtn.setTextFill(MINT);
+            spaceBtn.setBackground(new Background(new BackgroundFill(PANEL_HOVER, CornerRadii.EMPTY, Insets.EMPTY)));
+        }
+
+        Button pongBtn = arcadeMenuButton("PONG", CORAL, 270, 48, () -> {
+            if (selectedGame == GameId.PONG) {
+                launchPong();
+            } else {
+                selectedGame = GameId.PONG;
+                showGameSelector();
+            }
+        });
+        if (pongSelected) {
+            pongBtn.setBorder(pixelBorder(CORAL, 2));
+            pongBtn.setTextFill(CORAL);
+            pongBtn.setBackground(new Background(new BackgroundFill(PANEL_HOVER, CornerRadii.EMPTY, Insets.EMPTY)));
+        }
+
+        Label moreHint = pixelLabel("W/S TO SWITCH   •   ENTER TO LAUNCH", MUTED, 11, false);
         VBox.setMargin(moreHint, new Insets(18, 0, 0, 0));
-        gameList.getChildren().addAll(listLabel, spaceBtn, moreHint);
+        gameList.getChildren().addAll(listLabel, spaceBtn, pongBtn, moreHint);
 
-        // Right: Cartridge Preview & Details
         VBox detailPane = new VBox(16);
         detailPane.setPrefWidth(contentW - 334);
         detailPane.setPadding(new Insets(22));
         detailPane.setBackground(new Background(new BackgroundFill(PANEL, CornerRadii.EMPTY, Insets.EMPTY)));
-        detailPane.setBorder(pixelBorder(MINT, 2));
+        detailPane.setBorder(pixelBorder(spaceSelected ? MINT : CORAL, 2));
 
+        double previewW = contentW - 378;
         Pane previewBox = new Pane();
-        previewBox.setPrefSize(contentW - 378, 200);
-        previewBox.setBackground(new Background(new BackgroundFill(Color.web("#3a2e3f"), CornerRadii.EMPTY, Insets.EMPTY)));
-        previewBox.setBorder(pixelBorder(Color.web("#5B4A68"), 2));
-        Rectangle previewClip = new Rectangle(contentW - 378, 200);
-        previewBox.setClip(previewClip);
-
-        if (starPreviewImage != null) {
-            for (int i = 0; i < 10; i++) {
-                ImageView s = new ImageView(starPreviewImage);
-                s.setTranslateX(24 + ((i * 89) % Math.max(80, (int) (contentW - 430))));
-                s.setTranslateY(16 + ((i * 53) % 150));
-                s.setOpacity(0.75);
-                previewBox.getChildren().add(s);
-            }
-        }
-        if (playerPreviewImage != null) {
-            previewShip = new ImageView(playerPreviewImage);
-            previewShip.setTranslateX((contentW - 378) * 0.28);
-            previewShip.setTranslateY(65);
-            previewBox.getChildren().add(previewShip);
-        }
-        if (meteorPreviewImage != null) {
-            previewMeteor = new ImageView(meteorPreviewImage);
-            previewMeteor.setTranslateX((contentW - 378) * 0.66);
-            previewMeteor.setTranslateY(55);
-            previewBox.getChildren().add(previewMeteor);
-        }
+        previewBox.setPrefSize(previewW, 200);
+        previewBox.setClip(new Rectangle(previewW, 200));
 
         SaveManager.SaveSlot slot = saveManager.getSlot(saveManager.getActiveSlot());
-        Label gameTitle = pixelLabel("SPACE SHOOTER", INK, 26, true);
-        Label stats = pixelLabel("SLOT " + slot.slotNumber() + "   •   HIGH SCORE: " + slot.highScore() + "   •   RUNS: " + slot.runs(), GOLD, 13, true);
-        Label desc = pixelLabel("Pilot your starfighter through an endless meteor storm. Blast rocks, rack up survival points, and chase a new high score.", MUTED, 13, false);
-        desc.setWrapText(true);
-        Label controls = pixelLabel("CONTROLS:   WASD / ARROWS TO FLY   •   SPACE TO FIRE   •   ESC TO PAUSE", INK, 12, true);
+        Label gameTitle;
+        Label stats;
+        Label desc;
+        Label controls;
+        Button launch;
 
-        Button launch = pixelButton("LAUNCH SPACE SHOOTER", MINT, Color.web("#111D1A"), MINT, 260, 44);
-        launch.setOnAction(e -> launchSpaceShooter());
+        if (spaceSelected) {
+            previewBox.setBackground(new Background(new BackgroundFill(Color.web("#3a2e3f"), CornerRadii.EMPTY, Insets.EMPTY)));
+            previewBox.setBorder(pixelBorder(Color.web("#5B4A68"), 2));
+
+            if (starPreviewImage != null) {
+                for (int i = 0; i < 10; i++) {
+                    ImageView s = new ImageView(starPreviewImage);
+                    s.setTranslateX(24 + ((i * 89) % Math.max(80, (int) (contentW - 430))));
+                    s.setTranslateY(16 + ((i * 53) % 150));
+                    s.setOpacity(0.75);
+                    previewBox.getChildren().add(s);
+                }
+            }
+            if (playerPreviewImage != null) {
+                previewShip = new ImageView(playerPreviewImage);
+                previewShip.setTranslateX(previewW * 0.28);
+                previewShip.setTranslateY(65);
+                previewBox.getChildren().add(previewShip);
+            }
+            if (meteorPreviewImage != null) {
+                previewMeteor = new ImageView(meteorPreviewImage);
+                previewMeteor.setTranslateX(previewW * 0.66);
+                previewMeteor.setTranslateY(55);
+                previewBox.getChildren().add(previewMeteor);
+            }
+
+            gameTitle = pixelLabel("SPACE SHOOTER", INK, 26, true);
+            stats = pixelLabel("SLOT " + slot.slotNumber() + "   •   HIGH SCORE: " + slot.highScore() + "   •   RUNS: " + slot.runs(), GOLD, 13, true);
+            desc = pixelLabel("Pilot your starfighter through an endless meteor storm. Blast rocks, rack up survival points, and chase a new high score.", MUTED, 13, false);
+            controls = pixelLabel("CONTROLS:   WASD / ARROWS TO FLY   •   SPACE TO FIRE   •   ESC TO PAUSE", INK, 12, true);
+            launch = pixelButton("LAUNCH SPACE SHOOTER", MINT, Color.web("#111D1A"), MINT, 260, 44);
+        } else {
+            previewBox.setBackground(new Background(new BackgroundFill(Color.web("#002633"), CornerRadii.EMPTY, Insets.EMPTY)));
+            previewBox.setBorder(pixelBorder(Color.web("#004a63"), 2));
+
+            Line midLine = new Line(previewW / 2.0, 0, previewW / 2.0, 200);
+            midLine.setStroke(Color.web("#004a63"));
+            midLine.setStrokeWidth(6);
+
+            Rectangle leftPad = new Rectangle(18, 64, Color.web("#ee322c"));
+            leftPad.setArcWidth(10);
+            leftPad.setArcHeight(10);
+            leftPad.setTranslateX(26);
+            leftPad.setTranslateY(68);
+
+            Rectangle rightPad = new Rectangle(18, 64, Color.web("#ee322c"));
+            rightPad.setArcWidth(10);
+            rightPad.setArcHeight(10);
+            rightPad.setTranslateX(previewW - 44);
+            rightPad.setTranslateY(68);
+
+            previewBall = new Circle(11, Color.web("#ee622c"));
+            previewBall.setTranslateX(previewW / 2.0);
+            previewBall.setTranslateY(100);
+
+            previewBox.getChildren().addAll(midLine, leftPad, rightPad, previewBall);
+
+            int pScore = saveManager.getPongPlayerScore();
+            int oScore = saveManager.getPongOpponentScore();
+            gameTitle = pixelLabel("PONG", INK, 26, true);
+            stats = pixelLabel("SLOT " + slot.slotNumber() + "   •   PLAYER " + pScore + "  —  " + oScore + " CPU", GOLD, 13, true);
+            desc = pixelLabel("Classic arcade table tennis. Defend your right-hand goal against a relentless AI paddle and build your match tally.", MUTED, 13, false);
+            controls = pixelLabel("CONTROLS:   W / S OR UP / DOWN TO MOVE   •   ESC TO PAUSE", INK, 12, true);
+            launch = pixelButton("LAUNCH PONG", CORAL, Color.web("#1E0C14"), CORAL, 260, 44);
+        }
+
+        desc.setWrapText(true);
+        launch.setOnAction(e -> launchSelectedGame());
 
         detailPane.getChildren().addAll(previewBox, gameTitle, stats, desc, controls, launch);
         body.getChildren().addAll(gameList, detailPane);
         root.getChildren().addAll(topBar, body);
         fadeInNode(body);
+        launch.requestFocus();
+    }
+
+    private void launchSelectedGame() {
+        if (selectedGame == GameId.PONG) {
+            launchPong();
+        } else {
+            launchSpaceShooter();
+        }
     }
 
     // ==================== SAVES SCREEN ====================
@@ -409,6 +573,7 @@ public final class PocketChangeApp extends GameApplication {
     private void showSavesScreen() {
         cleanupGame();
         screenState = ScreenState.SAVES;
+        root.setCursor(Cursor.DEFAULT);
         root.getChildren().clear();
         installMenuBackdrop();
 
@@ -422,6 +587,7 @@ public final class PocketChangeApp extends GameApplication {
         topBar.setTranslateY(topY);
 
         Button back = pixelButton("← MENU", PANEL_SOLID, INK, ACCENT, 120, 36);
+        back.setFocusTraversable(false);
         back.setOnAction(e -> showMainMenu());
         Label heading = pixelLabel("SAVE SLOTS", INK, 28, true);
         topBar.getChildren().addAll(back, heading);
@@ -479,6 +645,7 @@ public final class PocketChangeApp extends GameApplication {
     private void showOptionsScreen() {
         cleanupGame();
         screenState = ScreenState.OPTIONS;
+        root.setCursor(Cursor.DEFAULT);
         root.getChildren().clear();
         installMenuBackdrop();
 
@@ -492,6 +659,7 @@ public final class PocketChangeApp extends GameApplication {
         topBar.setTranslateY(topY);
 
         Button back = pixelButton("← MENU", PANEL_SOLID, INK, ACCENT, 120, 36);
+        back.setFocusTraversable(false);
         back.setOnAction(e -> showMainMenu());
         Label heading = pixelLabel("OPTIONS", INK, 28, true);
         topBar.getChildren().addAll(back, heading);
@@ -518,6 +686,7 @@ public final class PocketChangeApp extends GameApplication {
             Pane spacer = new Pane();
             spacer.setPrefWidth(Math.max(20, width - 250));
             Button close = pixelButton("BACK", PANEL, INK, CORAL, 96, 32);
+            close.setFocusTraversable(false);
             close.setOnAction(e -> closeOptionsOverlay());
             header.getChildren().addAll(title, spacer, close);
             panel.getChildren().add(header);
@@ -565,78 +734,101 @@ public final class PocketChangeApp extends GameApplication {
     private void launchSpaceShooter() {
         cleanupGame();
         screenState = ScreenState.PLAYING;
+        activeGameId = GameId.SPACE_SHOOTER;
         paused = false;
         optionsInPause = false;
+        root.setCursor(Cursor.NONE);
         root.getChildren().clear();
 
         int best = saveManager.getActiveHighScore();
-        spaceShooter = new SpaceShooterGame(viewWidth, viewHeight, sharedSettings, best, saveManager::recordSpaceShooterRun);
+        spaceShooter = new SpaceShooterGame(
+                viewWidth,
+                viewHeight,
+                sharedSettings,
+                best,
+                saveManager::recordSpaceShooterRun,
+                this::showGameSelector
+        );
         Pane view = spaceShooter.getView();
+        root.getChildren().add(view);
+        view.requestFocus();
+    }
 
-        pauseCornerButton = pixelButton("ESC  PAUSE", Color.rgb(17, 13, 29, 0.75), INK, ACCENT, 118, 30);
-        pauseCornerButton.setTranslateX(viewWidth - 134);
-        pauseCornerButton.setTranslateY(14);
-        pauseCornerButton.setFocusTraversable(false);
-        pauseCornerButton.setOnAction(e -> {
-            if (!paused) {
-                openPauseMenu();
-            }
-        });
+    private void launchPong() {
+        cleanupGame();
+        screenState = ScreenState.PLAYING;
+        activeGameId = GameId.PONG;
+        paused = false;
+        optionsInPause = false;
+        root.setCursor(Cursor.NONE);
+        root.getChildren().clear();
 
-        root.getChildren().addAll(view, pauseCornerButton);
+        int playerScore = saveManager.getPongPlayerScore();
+        int opponentScore = saveManager.getPongOpponentScore();
+        pongGame = new PongGame(
+                viewWidth,
+                viewHeight,
+                sharedSettings,
+                playerScore,
+                opponentScore,
+                saveManager::savePongScore
+        );
+        Pane view = pongGame.getView();
+        root.getChildren().add(view);
         view.requestFocus();
     }
 
     private void openPauseMenu() {
-        if (paused || spaceShooter == null) {
+        if (paused || (spaceShooter == null && pongGame == null)) {
             return;
         }
         paused = true;
-        spaceShooter.setPaused(true);
+        if (spaceShooter != null) {
+            spaceShooter.setPaused(true);
+        }
+        if (pongGame != null) {
+            pongGame.setPaused(true);
+        }
+        root.setCursor(Cursor.DEFAULT);
 
         Pane shade = new Pane();
         shade.setPrefSize(viewWidth, viewHeight);
         shade.setBackground(new Background(new BackgroundFill(Color.rgb(8, 6, 16, 0.78), CornerRadii.EMPTY, Insets.EMPTY)));
 
         VBox card = new VBox(10);
-        card.setAlignment(Pos.CENTER);
+        card.setAlignment(Pos.CENTER_LEFT);
         card.setPrefWidth(360);
         card.setPadding(new Insets(28));
         card.setBackground(new Background(new BackgroundFill(PANEL_SOLID, CornerRadii.EMPTY, Insets.EMPTY)));
         card.setBorder(pixelBorder(MINT, 2));
         card.setTranslateX((viewWidth - 360) / 2.0);
-        card.setTranslateY((viewHeight - 390) / 2.0);
+        card.setTranslateY((viewHeight - 330) / 2.0);
 
         Label title = pixelLabel("PAUSED", INK, 28, true);
-        Label saveStatus = pixelLabel("SLOT " + saveManager.getActiveSlot() + "  •  SCORE " + spaceShooter.getScore(), MUTED, 12, true);
-        VBox.setMargin(saveStatus, new Insets(0, 0, 8, 0));
+        String scoreSummary = activeGameId == GameId.PONG && pongGame != null
+                ? "SLOT " + saveManager.getActiveSlot() + "  •  " + pongGame.getPlayerScore() + " - " + pongGame.getOpponentScore()
+                : "SLOT " + saveManager.getActiveSlot() + "  •  SCORE " + (spaceShooter != null ? spaceShooter.getScore() : 0);
+        Label runInfo = pixelLabel(scoreSummary, MUTED, 12, true);
+        VBox.setMargin(runInfo, new Insets(0, 0, 8, 0));
 
-        Button resume = pixelButton("RESUME", MINT, Color.web("#111D1A"), MINT, 300, 42);
-        Button restart = pixelButton("RESTART", PANEL, INK, ACCENT, 300, 42);
-        Button saveRun = pixelButton("SAVE SCORE", PANEL, GOLD, GOLD, 300, 42);
-        Button options = pixelButton("OPTIONS", PANEL, INK, ACCENT, 300, 42);
-        Button mainMenu = pixelButton("MAIN MENU", PANEL, INK, ACCENT, 300, 42);
-        Button quit = pixelButton("QUIT TO DESKTOP", PANEL, CORAL, CORAL, 300, 42);
-
-        resume.setOnAction(e -> closePauseMenu());
-        restart.setOnAction(e -> {
+        Button resume = arcadeMenuButton("RESUME", MINT, 304, 44, this::closePauseMenu);
+        Button restart = arcadeMenuButton("RESTART", ACCENT, 304, 44, () -> {
+            autoSaveActiveRun();
             closePauseMenu();
             if (spaceShooter != null) {
                 spaceShooter.restart();
             }
-        });
-        saveRun.setOnAction(e -> {
-            if (spaceShooter != null) {
-                saveManager.recordSpaceShooterRun(spaceShooter.getScore());
-                saveStatus.setText("SAVED TO SLOT " + saveManager.getActiveSlot() + "!");
-                saveStatus.setTextFill(MINT);
+            if (pongGame != null) {
+                pongGame.restart();
             }
         });
-        options.setOnAction(e -> openOptionsOverlay());
-        mainMenu.setOnAction(e -> showMainMenu());
-        quit.setOnAction(e -> FXGL.getGameController().exit());
+        Button options = arcadeMenuButton("OPTIONS", GOLD, 304, 44, this::openOptionsOverlay);
+        Button menu = arcadeMenuButton("MENU", CORAL, 304, 44, () -> {
+            autoSaveActiveRun();
+            showGameSelector();
+        });
 
-        card.getChildren().addAll(title, saveStatus, resume, restart, saveRun, options, mainMenu, quit);
+        card.getChildren().addAll(title, runInfo, resume, restart, options, menu);
         shade.getChildren().add(card);
         pauseOverlay = shade;
         root.getChildren().add(shade);
@@ -651,7 +843,12 @@ public final class PocketChangeApp extends GameApplication {
         paused = false;
         if (spaceShooter != null) {
             spaceShooter.setPaused(false);
+            root.setCursor(spaceShooter.isGameOver() ? Cursor.DEFAULT : Cursor.NONE);
             spaceShooter.getView().requestFocus();
+        } else if (pongGame != null) {
+            pongGame.setPaused(false);
+            root.setCursor(Cursor.NONE);
+            pongGame.getView().requestFocus();
         }
     }
 
@@ -683,18 +880,39 @@ public final class PocketChangeApp extends GameApplication {
 
     // ==================== HELPERS & ASSETS ====================
 
+    private void autoSaveActiveRun() {
+        if (spaceShooter != null && !spaceShooter.isGameOver() && spaceShooter.getScore() > 0) {
+            saveManager.recordSpaceShooterRun(spaceShooter.getScore());
+        }
+        if (pongGame != null) {
+            saveManager.savePongScore(pongGame.getPlayerScore(), pongGame.getOpponentScore());
+        }
+    }
+
+    private void exitApplication() {
+        autoSaveActiveRun();
+        cleanupGame();
+        saveManager.saveSettings(sharedSettings);
+        Platform.exit();
+        System.exit(0);
+    }
+
     private void cleanupGame() {
         if (spaceShooter != null) {
             spaceShooter.dispose();
             spaceShooter = null;
         }
+        if (pongGame != null) {
+            pongGame.dispose();
+            pongGame = null;
+        }
         paused = false;
         optionsInPause = false;
         pauseOverlay = null;
         optionsOverlay = null;
-        pauseCornerButton = null;
         previewShip = null;
         previewMeteor = null;
+        previewBall = null;
     }
 
     private void loadUiAssets() {
@@ -772,31 +990,27 @@ public final class PocketChangeApp extends GameApplication {
             previewShip.setTranslateY(65 + Math.sin(previewTime * 2.5) * 10);
             previewMeteor.setRotate(previewTime * 35.0);
         }
+        if (previewBall != null) {
+            previewTime += dt;
+            previewBall.setTranslateY(100 + Math.sin(previewTime * 3.0) * 55);
+        }
     }
 
-    private Button arcadeMenuButton(String text, Color accent, Runnable action) {
-        Button btn = pixelButton("▶  " + text, PANEL, INK, accent, 290, 48);
+    private Button arcadeMenuButton(String text, Color accent, double width, double height, Runnable action) {
+        Button btn = pixelButton("▶  " + text, PANEL, INK, BORDER_DIM, width, height);
         btn.setAlignment(Pos.CENTER_LEFT);
-        btn.setFont(Font.font(fontFamily, FontWeight.BOLD, 18));
+        btn.setFont(Font.font(fontFamily, FontWeight.BOLD, 16));
+        btn.setFocusTraversable(false);
         btn.setOnMouseEntered(e -> {
             btn.setBorder(pixelBorder(accent, 2));
             btn.setTextFill(accent);
-            if (!sharedSettings.isReducedMotion()) {
-                TranslateTransition tt = new TranslateTransition(Duration.millis(90), btn);
-                tt.setToX(10);
-                tt.play();
-            }
+            btn.setBackground(new Background(new BackgroundFill(PANEL_HOVER, CornerRadii.EMPTY, Insets.EMPTY)));
         });
         btn.setOnMouseExited(e -> {
-            btn.setBorder(pixelBorder(Color.web("#362B54"), 2));
+            btn.setBorder(pixelBorder(BORDER_DIM, 2));
             btn.setTextFill(INK);
-            if (!sharedSettings.isReducedMotion()) {
-                TranslateTransition tt = new TranslateTransition(Duration.millis(90), btn);
-                tt.setToX(0);
-                tt.play();
-            }
+            btn.setBackground(new Background(new BackgroundFill(PANEL, CornerRadii.EMPTY, Insets.EMPTY)));
         });
-        btn.setBorder(pixelBorder(Color.web("#362B54"), 2));
         btn.setOnAction(e -> action.run());
         return btn;
     }
@@ -837,6 +1051,13 @@ public final class PocketChangeApp extends GameApplication {
     private boolean isSpaceShooterKey(KeyCode code) {
         return switch (code) {
             case W, A, S, D, UP, DOWN, LEFT, RIGHT, SPACE, ENTER -> true;
+            default -> false;
+        };
+    }
+
+    private boolean isPongKey(KeyCode code) {
+        return switch (code) {
+            case W, S, UP, DOWN -> true;
             default -> false;
         };
     }

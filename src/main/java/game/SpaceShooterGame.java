@@ -3,6 +3,7 @@ package game;
 import javafx.geometry.Bounds;
 import javafx.geometry.Insets;
 import javafx.geometry.Pos;
+import javafx.scene.Cursor;
 import javafx.scene.control.Button;
 import javafx.scene.control.Label;
 import javafx.scene.image.Image;
@@ -15,7 +16,9 @@ import javafx.scene.layout.BorderStroke;
 import javafx.scene.layout.BorderStrokeStyle;
 import javafx.scene.layout.BorderWidths;
 import javafx.scene.layout.CornerRadii;
+import javafx.scene.layout.HBox;
 import javafx.scene.layout.Pane;
+import javafx.scene.layout.Region;
 import javafx.scene.layout.StackPane;
 import javafx.scene.layout.VBox;
 import javafx.scene.media.AudioClip;
@@ -42,25 +45,32 @@ public final class SpaceShooterGame {
 
     private static final String ASSET_BASE = "/assets/space_shooter/";
     private static final Color SPACE_BG = Color.web("#3a2e3f");
-    private static final Color SCORE_COLOR = Color.web("#F0F0F0");
-    private static final Color ACCENT = Color.web("#A98BFF");
-    private static final Color MINT = Color.web("#66E7C7");
-    private static final Color INK = Color.web("#F7F4FF");
-    private static final Color MUTED = Color.web("#B8B1CC");
+    private static final Color SCORE_COLOR = Color.web("#F4F0FF");
+    private static final Color PANEL_BG = Color.web("#161124");
+    private static final Color BTN_BG = Color.rgb(17, 13, 29, 0.92);
+    private static final Color ACCENT = Color.web("#7B61FF");
+    private static final Color MINT = Color.web("#5CE6C4");
+    private static final Color CORAL = Color.web("#FF6E9C");
+    private static final Color GOLD = Color.web("#FFD166");
+    private static final Color MUTED = Color.web("#9D95B8");
 
-    private static final double BASE_PLAYER_SPEED = 340.0;
-    private static final double MAX_PLAYER_SPEED = 520.0;
-    private static final double LASER_SPEED = 780.0;
-    private static final double LASER_COOLDOWN_SECONDS = 0.259;
-    private static final double METEOR_SPAWN_INTERVAL = 0.400;
-    private static final double EXPLOSION_FPS = 20.0;
-    private static final int STAR_COUNT = 26;
+    private static final double REF_WIDTH = 1100.0;
+    private static final double REF_HEIGHT = 640.0;
+
+    private static final double BASE_PLAYER_SPEED = 390.0;
+    private static final double MAX_PLAYER_SPEED = 560.0;
+    private static final double LASER_SPEED = 900.0;
+    private static final double LASER_COOLDOWN_SECONDS = 0.23;
+    private static final double EXPLOSION_FPS = 24.0;
+    private static final int STAR_COUNT = 28;
 
     private double playWidth;
     private double playHeight;
     private final AppSettings settings;
     private final IntConsumer onRunFinished;
+    private final Runnable onBackToMenu;
     private int highScore;
+    private int initialHighScore;
     private final Random random = new Random();
 
     private final Pane container;
@@ -75,6 +85,7 @@ public final class SpaceShooterGame {
     private Image starImage;
     private final List<Image> explosionFrames = new ArrayList<>();
     private Font scoreFont;
+    private String fontFamily = "System";
 
     private AudioClip laserSound;
     private AudioClip explosionSound;
@@ -106,16 +117,26 @@ public final class SpaceShooterGame {
     private Pane gameOverOverlay;
     private VBox gameOverCard;
 
-    public SpaceShooterGame(double width, double height, AppSettings settings, int highScore, IntConsumer onRunFinished) {
+    public SpaceShooterGame(
+            double width,
+            double height,
+            AppSettings settings,
+            int highScore,
+            IntConsumer onRunFinished,
+            Runnable onBackToMenu
+    ) {
         this.playWidth = Math.max(320, width);
         this.playHeight = Math.max(240, height);
         this.settings = settings;
         this.highScore = highScore;
+        this.initialHighScore = highScore;
         this.onRunFinished = onRunFinished;
+        this.onBackToMenu = onBackToMenu;
 
         this.container = new Pane();
         this.container.setPrefSize(this.playWidth, this.playHeight);
         this.container.setBackground(new Background(new BackgroundFill(SPACE_BG, CornerRadii.EMPTY, Insets.EMPTY)));
+        this.container.setCursor(Cursor.NONE);
 
         this.clipRect = new Rectangle(this.playWidth, this.playHeight);
         this.container.setClip(clipRect);
@@ -165,12 +186,12 @@ public final class SpaceShooterGame {
         syncPlayerView();
 
         scoreContainer.setPrefWidth(playWidth);
-        scoreContainer.setLayoutY(playHeight - 84);
+        scoreContainer.setLayoutY(playHeight - 76);
 
         if (gameOverOverlay != null && gameOverCard != null) {
             gameOverOverlay.setPrefSize(playWidth, playHeight);
-            gameOverCard.setLayoutX((playWidth - 340) / 2.0);
-            gameOverCard.setLayoutY((playHeight - 200) / 2.0);
+            gameOverCard.setTranslateX((playWidth - gameOverCard.getPrefWidth()) / 2.0);
+            gameOverCard.setTranslateY((playHeight - gameOverCard.getPrefHeight()) / 2.0);
         }
     }
 
@@ -220,6 +241,9 @@ public final class SpaceShooterGame {
     public void setPaused(boolean paused) {
         if (paused) {
             clearHeldKeys();
+            container.setCursor(Cursor.DEFAULT);
+        } else if (!gameOver) {
+            container.setCursor(Cursor.NONE);
         }
         if (musicLoop != null) {
             double vol = (settings.getMasterVolume() / 100.0) * (paused ? 0.05 : 0.16);
@@ -251,7 +275,7 @@ public final class SpaceShooterGame {
         }
 
         elapsedSeconds += dt;
-        int nextScore = (int) ((elapsedSeconds * 1000.0) / 200.0);
+        int nextScore = (int) ((elapsedSeconds * 1000.0) / 180.0);
         if (nextScore != score) {
             score = nextScore;
             scoreLabel.setText(String.valueOf(score));
@@ -275,6 +299,10 @@ public final class SpaceShooterGame {
         stopMusic();
     }
 
+    private double speedScale() {
+        return Math.max(1.0, Math.min(playWidth / REF_WIDTH, playHeight / REF_HEIGHT));
+    }
+
     private void loadAssets() {
         playerImage = loadImage("images/player.png");
         laserImage = loadImage("images/laser.png");
@@ -286,10 +314,15 @@ public final class SpaceShooterGame {
         }
 
         try (InputStream fontStream = getClass().getResourceAsStream(ASSET_BASE + "images/Oxanium-Bold.ttf")) {
-            Font loaded = fontStream != null ? Font.loadFont(fontStream, 35) : null;
-            scoreFont = loaded != null ? loaded : Font.font("System", FontWeight.BOLD, 35);
+            Font loaded = fontStream != null ? Font.loadFont(fontStream, 32) : null;
+            if (loaded != null) {
+                scoreFont = loaded;
+                fontFamily = loaded.getFamily();
+            } else {
+                scoreFont = Font.font("System", FontWeight.BOLD, 32);
+            }
         } catch (Exception ignored) {
-            scoreFont = Font.font("System", FontWeight.BOLD, 35);
+            scoreFont = Font.font("System", FontWeight.BOLD, 32);
         }
 
         laserSound = loadAudioClip("audio/laser.wav");
@@ -324,9 +357,12 @@ public final class SpaceShooterGame {
         scoreLabel = new Label("0");
         scoreLabel.setTextFill(SCORE_COLOR);
         scoreLabel.setFont(scoreFont);
+        scoreLabel.setAlignment(Pos.CENTER);
 
         StackPane scoreBadge = new StackPane(scoreLabel);
-        scoreBadge.setPadding(new Insets(4, 16, 4, 16));
+        scoreBadge.setMaxWidth(Region.USE_PREF_SIZE);
+        scoreBadge.setMaxHeight(Region.USE_PREF_SIZE);
+        scoreBadge.setPadding(new Insets(2, 12, 2, 12));
         scoreBadge.setBorder(new Border(new BorderStroke(
                 SCORE_COLOR,
                 BorderStrokeStyle.SOLID,
@@ -336,14 +372,14 @@ public final class SpaceShooterGame {
 
         scoreContainer = new StackPane(scoreBadge);
         scoreContainer.setPrefWidth(playWidth);
-        scoreContainer.setLayoutY(playHeight - 84);
+        scoreContainer.setLayoutY(playHeight - 76);
         scoreContainer.setAlignment(Pos.CENTER);
         scoreContainer.setMouseTransparent(true);
 
         bestLabel = new Label("BEST  " + highScore);
-        bestLabel.setTextFill(Color.rgb(240, 240, 240, 0.72));
-        bestLabel.setFont(Font.font(scoreFont.getFamily(), FontWeight.BOLD, 16));
-        bestLabel.setLayoutX(20);
+        bestLabel.setTextFill(Color.rgb(244, 240, 255, 0.80));
+        bestLabel.setFont(Font.font(fontFamily, FontWeight.BOLD, 16));
+        bestLabel.setLayoutX(22);
         bestLabel.setLayoutY(16);
         bestLabel.setMouseTransparent(true);
 
@@ -364,6 +400,9 @@ public final class SpaceShooterGame {
             gameOverCard = null;
         }
 
+        container.setCursor(Cursor.NONE);
+        initialHighScore = highScore;
+
         int starTotal = settings.getGraphicsQuality() == AppSettings.GraphicsQuality.LOW ? 12 : STAR_COUNT;
         for (int i = 0; i < starTotal; i++) {
             ImageView star = new ImageView(starImage);
@@ -380,7 +419,7 @@ public final class SpaceShooterGame {
         playerView.setManaged(false);
         playerX = playWidth / 2.0;
         playerY = playHeight / 2.0;
-        playerSpeed = BASE_PLAYER_SPEED;
+        playerSpeed = BASE_PLAYER_SPEED * speedScale();
         velX = 0;
         velY = 0;
         laserCooldown = 0;
@@ -404,16 +443,20 @@ public final class SpaceShooterGame {
         double dx = (right ? 1 : 0) - (left ? 1 : 0);
         double dy = (down ? 1 : 0) - (up ? 1 : 0);
 
+        double scale = speedScale();
+        double baseSpeed = BASE_PLAYER_SPEED * scale;
+        double maxSpeed = MAX_PLAYER_SPEED * scale;
+
         if (dx != 0 || dy != 0) {
             double len = Math.hypot(dx, dy);
             dx /= len;
             dy /= len;
-            playerSpeed = Math.min(MAX_PLAYER_SPEED, playerSpeed + 260.0 * dt);
+            playerSpeed = Math.min(maxSpeed, Math.max(baseSpeed, playerSpeed) + 340.0 * scale * dt);
             velX = dx * playerSpeed;
             velY = dy * playerSpeed;
         } else {
-            playerSpeed = BASE_PLAYER_SPEED;
-            double damping = Math.exp(-18.0 * dt);
+            playerSpeed = baseSpeed;
+            double damping = Math.exp(-20.0 * dt);
             velX *= damping;
             velY *= damping;
             if (Math.abs(velX) < 1.0) velX = 0;
@@ -452,9 +495,10 @@ public final class SpaceShooterGame {
     }
 
     private void updateSpawning(double dt) {
+        double spawnInterval = clamp(0.38 * (REF_WIDTH / Math.max(900.0, playWidth)), 0.22, 0.38);
         meteorSpawnTimer += dt;
-        while (meteorSpawnTimer >= METEOR_SPAWN_INTERVAL) {
-            meteorSpawnTimer -= METEOR_SPAWN_INTERVAL;
+        while (meteorSpawnTimer >= spawnInterval) {
+            meteorSpawnTimer -= spawnInterval;
             spawnMeteor();
         }
     }
@@ -468,18 +512,19 @@ public final class SpaceShooterGame {
         view.setTranslateY(y);
         worldLayer.getChildren().add(view);
 
-        double speed = 400.0 + random.nextInt(201);
+        double speed = (480.0 + random.nextInt(241)) * speedScale();
         double vx = -0.5 + random.nextDouble();
         double vy = 1.0;
-        double rotSpeed = 20.0 + random.nextInt(31);
+        double rotSpeed = 24.0 + random.nextInt(36);
         meteors.add(new Meteor(view, x, y, speed, vx, vy, rotSpeed));
     }
 
     private void updateLasers(double dt) {
+        double laserSpeed = LASER_SPEED * speedScale();
         Iterator<Laser> iterator = lasers.iterator();
         while (iterator.hasNext()) {
             Laser laser = iterator.next();
-            laser.y -= LASER_SPEED * dt;
+            laser.y -= laserSpeed * dt;
             laser.view.setTranslateY(laser.y);
             if (laser.y + laserImage.getHeight() < -10) {
                 worldLayer.getChildren().remove(laser.view);
@@ -576,6 +621,7 @@ public final class SpaceShooterGame {
     private void triggerGameOver() {
         gameOver = true;
         heldKeys.clear();
+        container.setCursor(Cursor.DEFAULT);
         spawnExplosion(playerX, playerY);
         playSfx(explosionSound, 0.48);
         playerView.setVisible(false);
@@ -583,42 +629,72 @@ public final class SpaceShooterGame {
             onRunFinished.accept(score);
         }
 
+        boolean newRecord = score > 0 && score > initialHighScore;
+
         Pane shade = new Pane();
         shade.setPrefSize(playWidth, playHeight);
-        shade.setBackground(new Background(new BackgroundFill(Color.rgb(12, 9, 20, 0.72), CornerRadii.EMPTY, Insets.EMPTY)));
+        shade.setBackground(new Background(new BackgroundFill(Color.rgb(8, 6, 16, 0.78), CornerRadii.EMPTY, Insets.EMPTY)));
 
-        VBox card = new VBox(12);
+        VBox card = new VBox(14);
         card.setAlignment(Pos.CENTER);
-        card.setPrefSize(340, 200);
-        card.setPadding(new Insets(24));
-        card.setBackground(new Background(new BackgroundFill(Color.web("#211D38"), new CornerRadii(18), Insets.EMPTY)));
-        card.setBorder(new Border(new BorderStroke(ACCENT, BorderStrokeStyle.SOLID, new CornerRadii(18), new BorderWidths(2))));
-        card.setLayoutX((playWidth - 340) / 2.0);
-        card.setLayoutY((playHeight - 200) / 2.0);
+        card.setPrefSize(420, 270);
+        card.setPadding(new Insets(28));
+        card.setBackground(new Background(new BackgroundFill(PANEL_BG, CornerRadii.EMPTY, Insets.EMPTY)));
+        card.setBorder(new Border(new BorderStroke(CORAL, BorderStrokeStyle.SOLID, CornerRadii.EMPTY, new BorderWidths(2))));
+        card.setTranslateX((playWidth - 420) / 2.0);
+        card.setTranslateY((playHeight - 270) / 2.0);
 
-        Label overTitle = new Label("GAME OVER");
-        overTitle.setTextFill(INK);
-        overTitle.setFont(Font.font("System", FontWeight.BLACK, 28));
+        StackPane titleStack = new StackPane();
+        Label shadow = new Label("SHIP DESTROYED");
+        shadow.setTextFill(Color.web("#3A152B"));
+        shadow.setFont(Font.font(fontFamily, FontWeight.BOLD, 30));
+        shadow.setTranslateX(3);
+        shadow.setTranslateY(3);
+        Label overTitle = new Label("SHIP DESTROYED");
+        overTitle.setTextFill(CORAL);
+        overTitle.setFont(Font.font(fontFamily, FontWeight.BOLD, 30));
+        titleStack.getChildren().addAll(shadow, overTitle);
 
-        Label finalScore = new Label("FINAL SCORE  " + score);
-        finalScore.setTextFill(MINT);
-        finalScore.setFont(Font.font("System", FontWeight.BOLD, 18));
+        Label scoreLine = new Label("SCORE  " + score + "     •     BEST  " + highScore);
+        scoreLine.setTextFill(newRecord ? GOLD : SCORE_COLOR);
+        scoreLine.setFont(Font.font(fontFamily, FontWeight.BOLD, 17));
 
-        Label hint = new Label("Press SPACE or click below to fly again");
-        hint.setTextFill(MUTED);
-        hint.setFont(Font.font("System", FontWeight.NORMAL, 12));
+        Label statusLine = new Label(newRecord ? "★  NEW HIGH SCORE SAVED  ★" : "PRESS SPACE TO RETRY   •   ESC FOR MENU");
+        statusLine.setTextFill(newRecord ? GOLD : MUTED);
+        statusLine.setFont(Font.font(fontFamily, FontWeight.BOLD, 12));
 
-        Button retry = new Button("PLAY AGAIN");
-        retry.setFont(Font.font("System", FontWeight.BOLD, 13));
-        retry.setPrefSize(170, 40);
-        retry.setStyle("-fx-background-color: #66E7C7; -fx-text-fill: #132720; -fx-background-radius: 10; -fx-cursor: hand; -fx-font-weight: bold;");
+        HBox buttons = new HBox(12);
+        buttons.setAlignment(Pos.CENTER);
+        VBox.setMargin(buttons, new Insets(10, 0, 0, 0));
+
+        Button retry = deathButton("▶  PLAY AGAIN", MINT, Color.web("#111D1A"), MINT, 172);
         retry.setOnAction(e -> resetGame());
 
-        card.getChildren().addAll(overTitle, finalScore, hint, retry);
+        Button back = deathButton("←  BACK", BTN_BG, SCORE_COLOR, ACCENT, 148);
+        back.setOnAction(e -> {
+            if (onBackToMenu != null) {
+                onBackToMenu.run();
+            }
+        });
+
+        buttons.getChildren().addAll(retry, back);
+        card.getChildren().addAll(titleStack, scoreLine, statusLine, buttons);
         shade.getChildren().add(card);
         gameOverOverlay = shade;
         gameOverCard = card;
         hudLayer.getChildren().add(shade);
+    }
+
+    private Button deathButton(String text, Color bg, Color fg, Color border, double width) {
+        Button button = new Button(text);
+        button.setPrefSize(width, 42);
+        button.setFont(Font.font(fontFamily, FontWeight.BOLD, 13));
+        button.setTextFill(fg);
+        button.setBackground(new Background(new BackgroundFill(bg, CornerRadii.EMPTY, Insets.EMPTY)));
+        button.setBorder(new Border(new BorderStroke(border, BorderStrokeStyle.SOLID, CornerRadii.EMPTY, new BorderWidths(2))));
+        button.setStyle("-fx-cursor: hand;");
+        button.setFocusTraversable(false);
+        return button;
     }
 
     private void startMusic() {
