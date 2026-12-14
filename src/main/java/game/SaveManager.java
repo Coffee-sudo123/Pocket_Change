@@ -70,6 +70,9 @@ public final class SaveManager {
         props.remove(prefix + "updatedAt");
         props.remove(prefix + "pong.player");
         props.remove(prefix + "pong.opponent");
+        props.remove(prefix + "roguelike.data");
+        props.remove(prefix + "roguelike.floor");
+        props.remove(prefix + "roguelike.bestFloor");
         save();
     }
 
@@ -91,6 +94,41 @@ public final class SaveManager {
         props.setProperty(prefix + "pong.player", String.valueOf(playerScore));
         props.setProperty(prefix + "pong.opponent", String.valueOf(opponentScore));
         props.setProperty(prefix + "updatedAt", LocalDateTime.now().format(DATE_FORMAT));
+        save();
+    }
+
+    public boolean hasRoguelikeSave() {
+        String data = props.getProperty("slot" + activeSlot + ".roguelike.data", "");
+        return !data.isEmpty();
+    }
+
+    public String getRoguelikeSaveData() {
+        return props.getProperty("slot" + activeSlot + ".roguelike.data", "");
+    }
+
+    public int getRoguelikeBestFloor() {
+        return parseInt(props.getProperty("slot" + activeSlot + ".roguelike.bestFloor"), 0);
+    }
+
+    public int getRoguelikeCurrentFloor() {
+        return parseInt(props.getProperty("slot" + activeSlot + ".roguelike.floor"), 0);
+    }
+
+    public void saveRoguelikeState(String encodedState, int currentFloor) {
+        String prefix = "slot" + activeSlot + ".";
+        int prevBest = parseInt(props.getProperty(prefix + "roguelike.bestFloor"), 0);
+        props.setProperty(prefix + "used", "true");
+        props.setProperty(prefix + "roguelike.data", encodedState);
+        props.setProperty(prefix + "roguelike.floor", String.valueOf(currentFloor));
+        props.setProperty(prefix + "roguelike.bestFloor", String.valueOf(Math.max(prevBest, currentFloor)));
+        props.setProperty(prefix + "updatedAt", LocalDateTime.now().format(DATE_FORMAT));
+        save();
+    }
+
+    public void clearRoguelikeRun() {
+        String prefix = "slot" + activeSlot + ".";
+        props.remove(prefix + "roguelike.data");
+        props.remove(prefix + "roguelike.floor");
         save();
     }
 

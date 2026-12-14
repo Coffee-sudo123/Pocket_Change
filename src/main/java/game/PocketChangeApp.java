@@ -56,7 +56,8 @@ public final class PocketChangeApp extends GameApplication {
 
     private enum GameId {
         SPACE_SHOOTER,
-        PONG
+        PONG,
+        ROGUELIKE
     }
 
     private static final Color INK = Color.web("#F4F0FF");
@@ -89,6 +90,7 @@ public final class PocketChangeApp extends GameApplication {
 
     private SpaceShooterGame spaceShooter;
     private PongGame pongGame;
+    private RoguelikeGame roguelikeGame;
 
     private final List<Button> mainMenuButtons = new ArrayList<>();
     private final List<Color> mainMenuAccents = new ArrayList<>();
@@ -96,6 +98,7 @@ public final class PocketChangeApp extends GameApplication {
     private int mainMenuIndex;
 
     private Image menuBgImage;
+    private Image roguelikeBgImage;
     private Image playerPreviewImage;
     private Image meteorPreviewImage;
     private Image starPreviewImage;
@@ -160,10 +163,19 @@ public final class PocketChangeApp extends GameApplication {
                 } else if (activeGameId == GameId.PONG && pongGame != null && isPongKey(code)) {
                     pongGame.onKeyPressed(code);
                     event.consume();
+                } else if (activeGameId == GameId.ROGUELIKE && roguelikeGame != null && code != KeyCode.ESCAPE && code != KeyCode.F1) {
+                    roguelikeGame.onKeyPressed(event);
+                    event.consume();
                 }
             } else if (screenState == ScreenState.GAME_SELECTOR) {
-                if (code == KeyCode.UP || code == KeyCode.W || code == KeyCode.DOWN || code == KeyCode.S) {
-                    selectedGame = selectedGame == GameId.SPACE_SHOOTER ? GameId.PONG : GameId.SPACE_SHOOTER;
+                if (code == KeyCode.UP || code == KeyCode.W) {
+                    GameId[] ids = GameId.values();
+                    selectedGame = ids[(selectedGame.ordinal() - 1 + ids.length) % ids.length];
+                    showGameSelector();
+                    event.consume();
+                } else if (code == KeyCode.DOWN || code == KeyCode.S) {
+                    GameId[] ids = GameId.values();
+                    selectedGame = ids[(selectedGame.ordinal() + 1) % ids.length];
                     showGameSelector();
                     event.consume();
                 } else if (code == KeyCode.ENTER || code == KeyCode.SPACE) {
@@ -294,12 +306,15 @@ public final class PocketChangeApp extends GameApplication {
         }
         root.setPrefSize(viewWidth, viewHeight);
 
-        if (screenState == ScreenState.PLAYING && (spaceShooter != null || pongGame != null)) {
+        if (screenState == ScreenState.PLAYING && (spaceShooter != null || pongGame != null || roguelikeGame != null)) {
             if (spaceShooter != null) {
                 spaceShooter.resize(viewWidth, viewHeight);
             }
             if (pongGame != null) {
                 pongGame.resize(viewWidth, viewHeight);
+            }
+            if (roguelikeGame != null) {
+                roguelikeGame.resize(viewWidth, viewHeight);
             }
             if (paused) {
                 boolean hadOptions = optionsInPause;
@@ -433,6 +448,7 @@ public final class PocketChangeApp extends GameApplication {
         Label listLabel = pixelLabel("INSTALLED CARTRIDGES", MUTED, 12, true);
         boolean spaceSelected = selectedGame == GameId.SPACE_SHOOTER;
         boolean pongSelected = selectedGame == GameId.PONG;
+        boolean rogueSelected = selectedGame == GameId.ROGUELIKE;
 
         Button spaceBtn = arcadeMenuButton("SPACE SHOOTER", MINT, 270, 48, () -> {
             if (selectedGame == GameId.SPACE_SHOOTER) {
@@ -462,15 +478,30 @@ public final class PocketChangeApp extends GameApplication {
             pongBtn.setBackground(new Background(new BackgroundFill(PANEL_HOVER, CornerRadii.EMPTY, Insets.EMPTY)));
         }
 
+        Button rogueBtn = arcadeMenuButton("ROGUELIKE", GOLD, 270, 48, () -> {
+            if (selectedGame == GameId.ROGUELIKE) {
+                launchRoguelike();
+            } else {
+                selectedGame = GameId.ROGUELIKE;
+                showGameSelector();
+            }
+        });
+        if (rogueSelected) {
+            rogueBtn.setBorder(pixelBorder(GOLD, 2));
+            rogueBtn.setTextFill(GOLD);
+            rogueBtn.setBackground(new Background(new BackgroundFill(PANEL_HOVER, CornerRadii.EMPTY, Insets.EMPTY)));
+        }
+
         Label moreHint = pixelLabel("W/S TO SWITCH   •   ENTER TO LAUNCH", MUTED, 11, false);
         VBox.setMargin(moreHint, new Insets(18, 0, 0, 0));
-        gameList.getChildren().addAll(listLabel, spaceBtn, pongBtn, moreHint);
+        gameList.getChildren().addAll(listLabel, spaceBtn, pongBtn, rogueBtn, moreHint);
 
         VBox detailPane = new VBox(16);
         detailPane.setPrefWidth(contentW - 334);
         detailPane.setPadding(new Insets(22));
         detailPane.setBackground(new Background(new BackgroundFill(PANEL, CornerRadii.EMPTY, Insets.EMPTY)));
-        detailPane.setBorder(pixelBorder(spaceSelected ? MINT : CORAL, 2));
+        Color detailBorder = spaceSelected ? MINT : (pongSelected ? CORAL : GOLD);
+        detailPane.setBorder(pixelBorder(detailBorder, 2));
 
         double previewW = contentW - 378;
         Pane previewBox = new Pane();
@@ -515,7 +546,7 @@ public final class PocketChangeApp extends GameApplication {
             desc = pixelLabel("Pilot your starfighter through an endless meteor storm. Blast rocks, rack up survival points, and chase a new high score.", MUTED, 13, false);
             controls = pixelLabel("CONTROLS:   WASD / ARROWS TO FLY   •   SPACE TO FIRE   •   ESC TO PAUSE", INK, 12, true);
             launch = pixelButton("LAUNCH SPACE SHOOTER", MINT, Color.web("#111D1A"), MINT, 260, 44);
-        } else {
+        } else if (pongSelected) {
             previewBox.setBackground(new Background(new BackgroundFill(Color.web("#002633"), CornerRadii.EMPTY, Insets.EMPTY)));
             previewBox.setBorder(pixelBorder(Color.web("#004a63"), 2));
 
@@ -548,6 +579,30 @@ public final class PocketChangeApp extends GameApplication {
             desc = pixelLabel("Classic arcade table tennis. Defend your right-hand goal against a relentless AI paddle and build your match tally.", MUTED, 13, false);
             controls = pixelLabel("CONTROLS:   W / S OR UP / DOWN TO MOVE   •   ESC TO PAUSE", INK, 12, true);
             launch = pixelButton("LAUNCH PONG", CORAL, Color.web("#1E0C14"), CORAL, 260, 44);
+        } else {
+            previewBox.setBackground(new Background(new BackgroundFill(Color.web("#140E1C"), CornerRadii.EMPTY, Insets.EMPTY)));
+            previewBox.setBorder(pixelBorder(Color.web("#4D3E6B"), 2));
+
+            if (roguelikeBgImage != null) {
+                ImageView bg = new ImageView(roguelikeBgImage);
+                bg.setFitWidth(previewW);
+                bg.setFitHeight(200);
+                bg.setPreserveRatio(false);
+                bg.setOpacity(0.85);
+                previewBox.getChildren().add(bg);
+            }
+            Label rogueTitle = pixelLabel("TOMBS OF THE ANCIENT KINGS", GOLD, 20, true);
+            rogueTitle.setTranslateX(24);
+            rogueTitle.setTranslateY(86);
+            previewBox.getChildren().add(rogueTitle);
+
+            int bestFloor = saveManager.getRoguelikeBestFloor();
+            String savedRun = saveManager.hasRoguelikeSave() ? "SAVED: FLOOR " + saveManager.getRoguelikeCurrentFloor() : "NO ACTIVE RUN";
+            gameTitle = pixelLabel("ROGUELIKE", INK, 26, true);
+            stats = pixelLabel("SLOT " + slot.slotNumber() + "   •   BEST FLOOR: " + bestFloor + "   •   " + savedRun, GOLD, 13, true);
+            desc = pixelLabel("Turn-based dungeon crawler. Explore procedural floors, battle orcs & trolls, wield scrolls and gear, and descend deeper.", MUTED, 13, false);
+            controls = pixelLabel("CONTROLS:   ARROWS / NUMPAD / HJKL   •   G PICKUP   •   I INV   •   > STAIRS", INK, 12, true);
+            launch = pixelButton("LAUNCH ROGUELIKE", GOLD, Color.web("#1F1807"), GOLD, 260, 44);
         }
 
         desc.setWrapText(true);
@@ -561,10 +616,10 @@ public final class PocketChangeApp extends GameApplication {
     }
 
     private void launchSelectedGame() {
-        if (selectedGame == GameId.PONG) {
-            launchPong();
-        } else {
-            launchSpaceShooter();
+        switch (selectedGame) {
+            case SPACE_SHOOTER -> launchSpaceShooter();
+            case PONG -> launchPong();
+            case ROGUELIKE -> launchRoguelike();
         }
     }
 
@@ -778,8 +833,23 @@ public final class PocketChangeApp extends GameApplication {
         view.requestFocus();
     }
 
+    private void launchRoguelike() {
+        cleanupGame();
+        screenState = ScreenState.PLAYING;
+        activeGameId = GameId.ROGUELIKE;
+        paused = false;
+        optionsInPause = false;
+        root.setCursor(Cursor.DEFAULT);
+        root.getChildren().clear();
+
+        roguelikeGame = new RoguelikeGame(viewWidth, viewHeight, saveManager);
+        Pane view = roguelikeGame.getView();
+        root.getChildren().add(view);
+        view.requestFocus();
+    }
+
     private void openPauseMenu() {
-        if (paused || (spaceShooter == null && pongGame == null)) {
+        if (paused || (spaceShooter == null && pongGame == null && roguelikeGame == null)) {
             return;
         }
         paused = true;
@@ -805,9 +875,11 @@ public final class PocketChangeApp extends GameApplication {
         card.setTranslateY((viewHeight - 330) / 2.0);
 
         Label title = pixelLabel("PAUSED", INK, 28, true);
-        String scoreSummary = activeGameId == GameId.PONG && pongGame != null
-                ? "SLOT " + saveManager.getActiveSlot() + "  •  " + pongGame.getPlayerScore() + " - " + pongGame.getOpponentScore()
-                : "SLOT " + saveManager.getActiveSlot() + "  •  SCORE " + (spaceShooter != null ? spaceShooter.getScore() : 0);
+        String scoreSummary = switch (activeGameId) {
+            case PONG -> "SLOT " + saveManager.getActiveSlot() + "  •  " + (pongGame != null ? pongGame.getPlayerScore() + " - " + pongGame.getOpponentScore() : "0 - 0");
+            case ROGUELIKE -> "SLOT " + saveManager.getActiveSlot() + "  •  FLOOR " + (roguelikeGame != null ? roguelikeGame.getCurrentFloor() : 0);
+            case SPACE_SHOOTER -> "SLOT " + saveManager.getActiveSlot() + "  •  SCORE " + (spaceShooter != null ? spaceShooter.getScore() : 0);
+        };
         Label runInfo = pixelLabel(scoreSummary, MUTED, 12, true);
         VBox.setMargin(runInfo, new Insets(0, 0, 8, 0));
 
@@ -820,6 +892,9 @@ public final class PocketChangeApp extends GameApplication {
             }
             if (pongGame != null) {
                 pongGame.restart();
+            }
+            if (roguelikeGame != null) {
+                roguelikeGame.restartRun();
             }
         });
         Button options = arcadeMenuButton("OPTIONS", GOLD, 304, 44, this::openOptionsOverlay);
@@ -849,6 +924,9 @@ public final class PocketChangeApp extends GameApplication {
             pongGame.setPaused(false);
             root.setCursor(Cursor.NONE);
             pongGame.getView().requestFocus();
+        } else if (roguelikeGame != null) {
+            root.setCursor(Cursor.DEFAULT);
+            roguelikeGame.getView().requestFocus();
         }
     }
 
@@ -887,6 +965,9 @@ public final class PocketChangeApp extends GameApplication {
         if (pongGame != null) {
             saveManager.savePongScore(pongGame.getPlayerScore(), pongGame.getOpponentScore());
         }
+        if (roguelikeGame != null && !roguelikeGame.isInTitle()) {
+            roguelikeGame.saveToActiveSlot();
+        }
     }
 
     private void exitApplication() {
@@ -905,6 +986,10 @@ public final class PocketChangeApp extends GameApplication {
         if (pongGame != null) {
             pongGame.dispose();
             pongGame = null;
+        }
+        if (roguelikeGame != null) {
+            roguelikeGame.dispose();
+            roguelikeGame = null;
         }
         paused = false;
         optionsInPause = false;
@@ -927,6 +1012,7 @@ public final class PocketChangeApp extends GameApplication {
         }
 
         menuBgImage = loadImageSafe("/assets/ui/menu_bg.png");
+        roguelikeBgImage = loadImageSafe("/assets/roguelike/menu_background.png");
         playerPreviewImage = loadImageSafe("/assets/space_shooter/images/player.png");
         meteorPreviewImage = loadImageSafe("/assets/space_shooter/images/meteor.png");
         starPreviewImage = loadImageSafe("/assets/space_shooter/images/star.png");
